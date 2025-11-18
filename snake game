@@ -1,0 +1,461 @@
+import pygame
+import random
+import time
+import sys
+import math
+
+# --- 1. Initialize Pygame & Setup Constants ---
+pygame.init()
+
+# Define Colors
+WHITE = (255, 255, 255)
+YELLOW = (255, 255, 102)
+BRIGHT_BLUE = (0, 150, 255)
+BRIGHT_RED = (255, 50, 50)
+RED_APPLE = (220, 0, 0)
+GREEN_APPLE = (0, 180, 0)
+BROWN_STEM = (100, 50, 20)
+SNAKE_HEAD = (50, 255, 50)
+SNAKE_BODY = (0, 200, 0)
+DARK_GREEN_EYES = (0, 50, 0)
+BLACK = (0, 0, 0)
+
+# Initial Screen Dimensions
+dis_width = 800
+dis_height = 600
+snake_block = 20
+base_speed = 10
+
+# Global Screen Variables
+screen_flags = 0
+dis = pygame.display.set_mode((dis_width, dis_height), screen_flags)
+
+# >>> CHANGE 1: Title is set as PYTHON <<<
+pygame.display.set_caption('PYTHON')
+
+clock = pygame.time.Clock()
+
+# Setup Fonts
+font_large = pygame.font.SysFont("comicsansms", 60, bold=True)
+font_medium = pygame.font.SysFont("comicsansms", 30)
+score_font = pygame.font.SysFont("consolas", 30)
+
+# High Score file
+HIGHSCORE_FILE = "highscore.txt"
+
+
+# --- 2. Utility Functions ---
+
+def load_highscore():
+    try:
+        with open(HIGHSCORE_FILE, "r") as f:
+            return int(f.read())
+    except (FileNotFoundError, ValueError):
+        return 0
+
+
+def save_highscore(score):
+    with open(HIGHSCORE_FILE, "w") as f:
+        f.write(str(score))
+
+
+def your_score(score, high_score):
+    score_text = score_font.render(f"Apples: {score}", True, YELLOW)
+    high_score_text = score_font.render(f"High Score: {high_score}", True, YELLOW)
+    dis.blit(score_text, [10, 10])
+    dis.blit(high_score_text, [dis.get_width() - high_score_text.get_width() - 10, 10])
+
+
+def message(msg, color, y_displace=0, size="medium"):
+    if size == "large":
+        font = font_large
+    else:
+        font = font_medium
+    mesg = font.render(msg, True, color)
+    dis.blit(mesg, [dis.get_width() / 2 - mesg.get_width() / 2, dis.get_height() / 3 + y_displace])
+
+
+def draw_apple(foodx, foody):
+    center_x = foodx + snake_block // 2
+    center_y = foody + snake_block // 2
+    radius = snake_block // 2
+
+    pygame.draw.circle(dis, RED_APPLE, (center_x, center_y), radius)
+    pygame.draw.circle(dis, WHITE, (center_x - radius // 4, center_y - radius // 4), radius // 4, 0)
+
+    stem_width = 3
+    stem_height = 6
+    pygame.draw.rect(dis, BROWN_STEM, [center_x - stem_width // 2, foody - 2, stem_width, stem_height])
+
+    leaf_points = [
+        (center_x + stem_width // 2, foody + stem_height - 2),
+        (center_x + stem_width // 2 + 6, foody - 3),
+        (center_x + stem_width // 2 + 1, foody + 4)
+    ]
+    pygame.draw.polygon(dis, GREEN_APPLE, leaf_points)
+
+
+def draw_snake(snake_list, x1_change, y1_change, frame_count):
+    for i, x_y in enumerate(snake_list):
+        color = SNAKE_HEAD if i == 0 else SNAKE_BODY
+        pygame.draw.rect(dis, (20, 100, 20), [x_y[0] + 1, x_y[1] + 1, snake_block, snake_block])
+        pygame.draw.rect(dis, color, [x_y[0], x_y[1], snake_block, snake_block])
+
+    if snake_list:
+        head_x, head_y = snake_list[0][0], snake_list[0][1]
+        eye_size = 4
+        eye_offset = 6
+
+        if x1_change != 0:
+            eye1 = (head_x + eye_offset, head_y + eye_offset)
+            eye2 = (head_x + snake_block - eye_offset, head_y + eye_offset)
+        else:
+            eye1 = (head_x + eye_offset, head_y + eye_offset)
+            eye2 = (head_x + eye_offset, head_y + snake_block - eye_offset)
+
+        pygame.draw.circle(dis, DARK_GREEN_EYES, eye1, eye_size)
+        pygame.draw.circle(dis, DARK_GREEN_EYES, eye2, eye_size)
+        pygame.draw.circle(dis, BLACK, eye1, 1)
+        pygame.draw.circle(dis, BLACK, eye2, 1)
+
+        # Tongue
+        if frame_count % 6 < 3:
+            tongue_length = 12
+            tongue_width = 2
+
+            if x1_change > 0:
+                start, end = (head_x + snake_block, head_y + snake_block // 2), (head_x + snake_block + tongue_length,
+                                                                                 head_y + snake_block // 2)
+            elif x1_change < 0:
+                start, end = (head_x, head_y + snake_block // 2), (head_x - tongue_length, head_y + snake_block // 2)
+            elif y1_change > 0:
+                start, end = (head_x + snake_block // 2, head_y + snake_block), (head_x + snake_block // 2,
+                                                                                 head_y + snake_block + tongue_length)
+            elif y1_change < 0:
+                start, end = (head_x + snake_block // 2, head_y), (head_x + snake_block // 2, head_y - tongue_length)
+            else:
+                return
+
+            pygame.draw.line(dis, BRIGHT_RED, start, end, tongue_width)
+            flick_offset = tongue_length // 2
+            pygame.draw.line(dis, BRIGHT_RED, end,
+                             (end[0] + flick_offset * (1 if x1_change > 0 else -1 if x1_change < 0 else 0),
+                              end[1] + flick_offset * (1 if y1_change > 0 else -1 if y1_change < 0 else 0)),
+                             tongue_width)
+
+
+def get_dynamic_background_color(time_ms):
+    t = time_ms * 0.0001
+
+    r = int((0.5 + 0.5 * math.sin(t + 0)) * 50) + 10
+    g = int((0.5 + 0.5 * math.sin(t + 2)) * 50) + 10
+    b = int((0.5 + 0.5 * math.sin(t + 4)) * 50) + 10
+
+    return (r, g, b)
+
+
+def toggle_fullscreen(current_flags):
+    global dis, dis_width, dis_height
+
+    WINDOWED_SIZE = (800, 600)
+
+    if current_flags & pygame.FULLSCREEN:
+        new_flags = 0
+        dis = pygame.display.set_mode(WINDOWED_SIZE, new_flags)
+        dis_width, dis_height = WINDOWED_SIZE
+    else:
+        new_flags = pygame.FULLSCREEN | pygame.HWSURFACE | pygame.DOUBLEBUF
+        dis_info = pygame.display.Info()
+        dis_width = dis_info.current_w
+        dis_height = dis_info.current_h
+        dis = pygame.display.set_mode((dis_width, dis_height), new_flags)
+
+    return new_flags
+
+
+# --- 3. Menu and Game Logic ---
+
+def main_menu():
+    global screen_flags
+    high_score = load_highscore()
+
+    menu_options = ["Play Game", "Options", "Quit"]
+    selected_option = 0
+
+    menu_loop = True
+    while menu_loop:
+        current_time = pygame.time.get_ticks()
+        dis.fill(get_dynamic_background_color(current_time))
+
+        title_r = int(127 * (1 + math.sin(current_time * 0.002)))
+        title_g = int(127 * (1 + math.sin(current_time * 0.002 + 2)))
+        title_b = int(127 * (1 + math.sin(current_time * 0.002 + 4)))
+
+        message("PYTHON", (title_r, title_g, title_b), -150, "large")
+        message(f"High Score: {high_score}", YELLOW, -70)
+
+        y_pos = 0
+        for i, option in enumerate(menu_options):
+            color = BRIGHT_RED if i == selected_option else BRIGHT_BLUE
+            message(option, color, y_pos)
+            y_pos += 50
+
+        pygame.display.update()
+
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                pygame.quit()
+                sys.exit()
+            if event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_UP:
+                    selected_option = (selected_option - 1) % len(menu_options)
+                elif event.key == pygame.K_DOWN:
+                    selected_option = (selected_option + 1) % len(menu_options)
+                elif event.key == pygame.K_RETURN:
+                    if selected_option == 0:
+                        level_select(high_score)
+                        return
+                    elif selected_option == 1:
+                        options_menu()
+                        return
+                    elif selected_option == 2:
+                        pygame.quit()
+                        sys.exit()
+
+        clock.tick(30)
+
+
+def options_menu():
+    global screen_flags
+
+    options = [
+        f"Fullscreen: {'ON' if screen_flags & pygame.FULLSCREEN else 'OFF'}",
+        "Back to Menu"
+    ]
+    selected_option = 0
+
+    menu_loop = True
+    while menu_loop:
+        dis.fill(get_dynamic_background_color(pygame.time.get_ticks()))
+        message("Game Options", YELLOW, -100, "large")
+
+        y_pos = 0
+        for i, option in enumerate(options):
+            color = BRIGHT_RED if i == selected_option else BRIGHT_BLUE
+            message(option, color, y_pos)
+            y_pos += 50
+
+        pygame.display.update()
+
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                pygame.quit()
+                sys.exit()
+            if event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_UP:
+                    selected_option = (selected_option - 1) % len(options)
+                elif event.key == pygame.K_DOWN:
+                    selected_option = (selected_option + 1) % len(options)
+                elif event.key == pygame.K_RETURN:
+                    if selected_option == 0:
+                        screen_flags = toggle_fullscreen(screen_flags)
+                        options[0] = f"Fullscreen: {'ON' if screen_flags & pygame.FULLSCREEN else 'OFF'}"
+                    elif selected_option == 1:
+                        return
+
+
+def level_select(high_score):
+    selected_level = 1
+    levels = {
+        1: ("CALM", base_speed * 0.8),
+        2: ("EASY", base_speed * 1.2),
+        3: ("NORMAL", base_speed * 1.5),
+        4: ("EXPERT", base_speed * 2.0),
+        5: ("INSANE", base_speed * 2.5)
+    }
+
+    menu_loop = True
+    while menu_loop:
+        dis.fill(get_dynamic_background_color(pygame.time.get_ticks()))
+        message("Select Toughness Level", YELLOW, -150, "large")
+        message(f"Current High Score: {high_score}", WHITE, -70)
+
+        y_pos = 0
+        for level_num, (name, speed) in levels.items():
+            color = BRIGHT_RED if level_num == selected_level else BRIGHT_BLUE
+            message(f"Level {level_num}: {name} ({int(speed)} FPS)", color, y_pos)
+            y_pos += 40
+
+        message("Press ENTER to Start | ESC to Menu", YELLOW, y_pos + 60)
+
+        pygame.display.update()
+
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                pygame.quit()
+                sys.exit()
+            if event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_UP:
+                    selected_level = max(1, selected_level - 1)
+                elif event.key == pygame.K_DOWN:
+                    selected_level = min(5, selected_level + 1)
+                elif event.key == pygame.K_RETURN:
+                    gameLoop(levels[selected_level][1])
+                    return
+                elif event.key == pygame.K_ESCAPE:
+                    return
+
+
+def gameLoop(snake_speed):
+    """The main game loop."""
+    game_exit = False
+    game_over = False
+    frame_count = 0
+    high_score = load_highscore()
+    action = None
+
+    global dis, dis_width, dis_height
+    dis_width = dis.get_width()
+    dis_height = dis.get_height()
+
+    # Initial snake position and movement
+    x1 = dis_width / 2
+    y1 = dis_height / 2
+    x1_change = snake_block
+    y1_change = 0
+
+    snake_list = [[x1, y1]]
+    snake_length = 1
+
+    # Generate initial food (Apple) position
+    foodx = round(random.randrange(0, dis_width - snake_block) / snake_block) * snake_block
+    foody = round(random.randrange(0, dis_height - snake_block) / snake_block) * snake_block
+
+    # --- Game Loop ---
+    while not game_exit:
+        # --- Game Over Screen ---
+        if game_over:
+            current_score = snake_length - 1
+            if current_score > high_score:
+                save_highscore(current_score)
+                high_score = current_score
+
+            dis.fill(get_dynamic_background_color(pygame.time.get_ticks()))
+            message("GAME OVER!", BRIGHT_RED, -60, "large")
+            message(f"Final Score: {current_score}", WHITE, 20)
+
+            if current_score > load_highscore():
+                message(f"New High Score!", YELLOW, 60)
+            else:
+                message(f"High Score: {high_score}", WHITE, 60)
+
+            message("Press C to Restart | M for Menu | ESC to Quit", BRIGHT_BLUE, 120)
+            pygame.display.update()
+
+            for event in pygame.event.get():
+                if event.type == pygame.QUIT:
+                    pygame.quit()
+                    sys.exit()
+
+                if event.type == pygame.KEYDOWN:
+                    if event.key == pygame.K_ESCAPE:
+                        pygame.quit()
+                        sys.exit()
+                    elif event.key == pygame.K_c:
+                        action = 'restart'
+                        game_exit = True
+                    elif event.key == pygame.K_m:
+                        action = 'menu'
+                        game_exit = True
+
+            clock.tick(15)
+            continue
+
+            # --- Game Play Events ---
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                game_exit = True
+
+            if event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_F11:
+                    screen_flags = toggle_fullscreen(screen_flags)
+                    dis_width = dis.get_width()
+                    dis_height = dis.get_height()
+
+                # >>> CHANGE 2: Pressing ESC returns to main menu during gameplay <<<
+                if event.key == pygame.K_ESCAPE:
+                    action = 'menu'
+                    game_exit = True
+                    break  # Exit event handling to break the main loop immediately
+
+                # Direction controls
+                if event.key == pygame.K_LEFT and x1_change == 0:
+                    x1_change = -snake_block
+                    y1_change = 0
+                elif event.key == pygame.K_RIGHT and x1_change == 0:
+                    x1_change = snake_block
+                    y1_change = 0
+                elif event.key == pygame.K_UP and y1_change == 0:
+                    y1_change = -snake_block
+                    x1_change = 0
+                elif event.key == pygame.K_DOWN and y1_change == 0:
+                    y1_change = snake_block
+                    x1_change = 0
+
+        # Check if ESC key was pressed to prevent running logic below
+        if game_exit and action == 'menu':
+            continue
+
+        # --- Wall Warping Logic ---
+        x1 += x1_change
+        y1 += y1_change
+
+        if x1 >= dis_width:
+            x1 = 0
+        elif x1 < 0:
+            x1 = dis_width - snake_block
+        elif y1 >= dis_height:
+            y1 = 0
+        elif y1 < 0:
+            y1 = dis_height - snake_block
+
+        dis.fill(get_dynamic_background_color(pygame.time.get_ticks()))
+
+        draw_apple(foodx, foody)
+
+        snake_head = [x1, y1]
+        snake_list.insert(0, snake_head)
+
+        if len(snake_list) > snake_length:
+            del snake_list[-1]
+
+        # --- Check for Self Collision ---
+        if snake_head in snake_list[1:]:
+            game_over = True
+
+        draw_snake(snake_list, x1_change, y1_change, frame_count)
+        your_score(snake_length - 1, high_score)
+
+        pygame.display.update()
+
+        # --- Check for Apple (Food) Collision ---
+        if x1 == foodx and y1 == foody:
+            foodx = round(random.randrange(0, dis_width - snake_block) / snake_block) * snake_block
+            foody = round(random.randrange(0, dis_height - snake_block) / snake_block) * snake_block
+            snake_length += 1
+
+        clock.tick(snake_speed)
+        frame_count += 1
+
+    # --- Flow Control after game_exit is True ---
+    if action == 'restart':
+        gameLoop(snake_speed)
+    elif action == 'menu':
+        main_menu()
+
+    pygame.quit()
+    sys.exit()
+
+
+if __name__ == "__main__":
+    main_menu()
